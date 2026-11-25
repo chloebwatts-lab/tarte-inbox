@@ -499,15 +499,22 @@ export async function syncXeroEventDraft(
     result.invoiceId,
     invoiceNumber,
   ])
+  if (result.unchanged) {
+    console.log(`[invoice] xero ${result.invoiceId} already matches ${invoiceNumber} (event ${x.event_date}), nothing to change`)
+    return
+  }
   if (!result.updated) {
     console.warn(`[invoice] xero ${result.invoiceId} NOT updated for ${invoiceNumber}: ${result.skippedReason}`)
-    const { notifyStaff } = await import("./cancellation.js")
+    // The bookkeeper (CBK, EVENTS duty) fixes these; Chloe no longer gets
+    // them (her ask, 25 Nov 2026: "Can you handle this stuff yourself?").
+    const { notifyStaff, BOOKKEEPER_ONLY } = await import("./cancellation.js")
     await notifyStaff(
       `Xero invoice needs a manual update (${invoiceNumber})`,
       `The booking behind ${invoiceNumber} changed (event ${x.event_date}, ${x.customer_name ?? x.customer_email}), ` +
-        `but its Xero invoice was not touched because: ${result.skippedReason}.\n\n` +
-        `Please update the Xero invoice by hand so it matches the latest customer invoice, ` +
-        `then apply any payments as usual.`
+        `but its Xero invoice was not touched: ${result.skippedReason}.\n\n` +
+        `For the EVENTS duty: make the Xero invoice match the latest customer invoice, ` +
+        `then apply any payments as usual.`,
+      BOOKKEEPER_ONLY
     ).catch(() => {})
     return
   }

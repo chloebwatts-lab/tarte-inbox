@@ -13,7 +13,7 @@ export const CANCEL_FUNCTION_LABEL = "Tarte / Cancel Function"
 const STAFF_NOTICE_RECIPIENTS = ["accounts@tarte.com.au", "chloe@tarte.com.au"]
 
 /** Routine close-out lists the bookkeeper works without Chloe (her call, 9 Nov 2026). */
-const BOOKKEEPER_ONLY = ["accounts@tarte.com.au"]
+export const BOOKKEEPER_ONLY = ["accounts@tarte.com.au"]
 
 export async function notifyStaff(
   subject: string,

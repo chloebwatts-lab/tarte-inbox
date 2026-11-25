@@ -238,6 +238,51 @@ export interface EventDraftResult {
    * untouched — the caller must tell Louise to adjust it by hand. */
   updated: boolean
   skippedReason?: string
+  /** true when the invoice is past DRAFT but already says what the latest
+   * customer invoice says (same total, same month), so the books need
+   * nothing and nobody should be emailed. 24 Nov 2026: a staff edit
+   * regenerated a function PDF, the money was unchanged, and Chloe still got
+   * an "update it manually" email. */
+  unchanged?: boolean
+}
+
+/** YYYY-MM-DD from whatever xero-node hands back for a date field
+ * (Date object, ISO string, or the old "/Date(ms+0000)/" form). */
+function xeroDay(v: unknown): string {
+  if (!v) return ""
+  if (v instanceof Date) return isNaN(+v) ? "" : v.toISOString().slice(0, 10)
+  const s = String(v)
+  const iso = s.match(/^\d{4}-\d{2}-\d{2}/)
+  if (iso) return iso[0]
+  const ms = s.match(/\/Date\((\d+)/)
+  if (ms) return new Date(Number(ms[1])).toISOString().slice(0, 10)
+  const d = new Date(s)
+  return isNaN(+d) ? "" : d.toISOString().slice(0, 10)
+}
+
+const round2 = (n: number): number => Math.round(n * 100) / 100
+
+/** Read only: what the Xero invoice says now (for the approved-invoice check
+ * and for spot checks from a shell). */
+export async function xeroInvoiceDetail(invoiceId: string): Promise<{
+  status: string
+  date: string
+  total: number
+  reference: string
+  amountPaid: number
+  amountCredited: number
+}> {
+  const { tenantId } = await ensureXeroAuthed()
+  const r = await xero().accountingApi.getInvoice(tenantId, invoiceId)
+  const inv = r.body.invoices?.[0]
+  return {
+    status: String(inv?.status ?? "UNKNOWN"),
+    date: xeroDay(inv?.date),
+    total: round2(Number(inv?.total ?? 0)),
+    reference: inv?.reference ?? "",
+    amountPaid: inv?.amountPaid ?? 0,
+    amountCredited: inv?.amountCredited ?? 0,
+  }
 }
 
 /** Revenue account for event lines. The Currumbin chart is custom, so "200"
@@ -340,14 +385,43 @@ export async function upsertEventDraftInvoice(opts: {
     // Never rewrite an invoice Louise has already approved or applied money
     // to — updating those (or demoting them to DRAFT) either errors or
     // silently changes reviewed books. Skip and let the caller notify.
-    const snap = await getInvoiceSnapshot(tenantId, opts.existingInvoiceId)
+    const snap = await xeroInvoiceDetail(opts.existingInvoiceId)
     if (snap.status !== "DRAFT") {
+      const newTotal = round2(opts.lines.reduce((s, l) => s + l.quantity * l.unitAmount, 0))
+      const sameMoney = Math.abs(newTotal - snap.total) < 0.005
+      // Same month = same BAS period and same income month, so a moved event
+      // inside the month changes nothing in the books. Xero refuses a date
+      // change once money is applied, so the Reference carries the real date.
+      const sameMonth = snap.date.slice(0, 7) === opts.eventDate.slice(0, 7)
+      if (sameMoney && sameMonth && (snap.status === "AUTHORISED" || snap.status === "PAID")) {
+        if (snap.date !== opts.eventDate && !snap.reference.includes(`EVENT ${opts.eventDate}`)) {
+          const ref = `${opts.reference} (moved from ${snap.date})`.slice(0, 255)
+          await xero()
+            .accountingApi.updateInvoice(tenantId, opts.existingInvoiceId, {
+              invoices: [{ reference: ref } as Invoice],
+            })
+            .then(() => console.log(`[xero] ${opts.existingInvoiceId} reference set to "${ref}"`))
+            .catch((e: unknown) =>
+              // Never log the raw xero-node error: it carries the Bearer token.
+              console.warn(
+                `[xero] reference update refused for ${opts.existingInvoiceId}: ${
+                  (e as { response?: { statusCode?: number } })?.response?.statusCode ?? "error"
+                }`
+              )
+            )
+        }
+        return { invoiceId: opts.existingInvoiceId, updated: false, unchanged: true }
+      }
+      const diffs: string[] = []
+      if (!sameMoney) diffs.push(`Xero total $${snap.total.toFixed(2)}, latest customer invoice $${newTotal.toFixed(2)}`)
+      if (snap.date !== opts.eventDate) diffs.push(`Xero date ${snap.date}, event date now ${opts.eventDate}`)
+      const applied = round2(snap.amountPaid + snap.amountCredited)
       return {
         invoiceId: opts.existingInvoiceId,
         updated: false,
         skippedReason: `Xero invoice is ${snap.status}${
-          snap.amountPaid ? ` with $${snap.amountPaid.toFixed(2)} applied` : ""
-        } — update it manually`,
+          applied ? ` with $${applied.toFixed(2)} applied` : ""
+        }${diffs.length ? ` (${diffs.join("; ")})` : ""}`,
       }
     }
     const r = await xero().accountingApi.updateInvoice(tenantId, opts.existingInvoiceId, {
