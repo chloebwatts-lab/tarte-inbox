@@ -62,10 +62,11 @@ const JUDGE_LIMIT = 30
 
 // ---------------------------------------------------------------------------
 // Gmail, paced. hello@'s Gmail quota is shared with the minute tick and the
-// hourly sweeps; a burst of reads here once ran it out (28 Nov 2026). Reads
+// hourly sweeps; back-to-back test runs at 400 ms gaps ran it out for a few
+// minutes (28 Nov 2026), so one read a second. Reads
 // wait between calls and retry a quota error twice. Sends are never retried.
 
-const GMAIL_GAP_MS = 400
+const GMAIL_GAP_MS = 1000
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 let lastGmail = 0
 async function gmailRead<T>(fn: () => Promise<T>): Promise<T> {
