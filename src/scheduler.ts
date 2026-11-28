@@ -129,6 +129,29 @@ async function nbiTick(): Promise<void> {
   } catch (e) {
     console.error("[deposits] sweep error:", e instanceof Error ? e.message : e)
   }
+  // Calendar guard: every real upcoming function must be on hello@'s own
+  // calendar, the one the team works from (a paid function was missed on
+  // 28 Nov 2026 because nobody wrote it there). Adds what is missing, never
+  // touches the team's entries. CALENDAR_GUARD=on writes, dry (default) logs.
+  try {
+    const { guardMode, runCalendarGuard, safeError } = await import("./calendar-guard/run.js")
+    const mode = guardMode()
+    if (mode !== "off") {
+      const r = await runCalendarGuard({ dryRun: mode === "dry" }).catch((e) => {
+        throw new Error(safeError(e))
+      })
+      if (r.added.length || r.updated.length || r.errors.length) {
+        const acts = r.lines.filter((l) => l.outcome === "add" || l.outcome === "update ours" || l.outcome === "mark ours cancelled")
+        console.log(
+          `[calguard] ${mode === "dry" ? "DRY RUN: would add" : "added"} ${r.added.length}, ${mode === "dry" ? "would update" : "updated"} ${r.updated.length} of ${r.checked} booking(s)` +
+            (acts.length ? `\n${acts.map((l) => `  ${l.date} ${l.invoice} ${l.outcome}: ${l.summary ?? l.detail} [${l.eventId ?? ""}]`).join("\n")}` : "") +
+            (r.errors.length ? `\n  errors: ${r.errors.join(" | ")}` : "")
+        )
+      }
+    }
+  } catch (e) {
+    console.error("[calguard] error:", e instanceof Error ? e.message : e)
+  }
   // Retry Drive archival for sent invoices missed at send time (e.g. pre-auth).
   try {
     const n = await sweepInvoiceDriveUploads()

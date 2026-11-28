@@ -69,6 +69,12 @@ export async function runCancellations(): Promise<{ processed: number }> {
       if (booking && booking.state !== "cancelled") {
         await updateBooking(booking.id, { state: "cancelled" })
       }
+      // On the invoice rows too: many threads have no booking row, and the
+      // calendar guard must never put a cancelled function back on the calendar.
+      await db().query(
+        `UPDATE inbox_invoices SET cancelled_at = COALESCE(cancelled_at, now()) WHERE thread_id = $1`,
+        [threadId]
+      )
       let xeroLine = "No Xero invoice existed for this event."
       let action = "none"
       const xeroId = inv.rows.find((r) => r.xero_invoice_id)?.xero_invoice_id

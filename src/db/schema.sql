@@ -341,3 +341,28 @@ CREATE TABLE IF NOT EXISTS inbox_knowledge_gaps (
 );
 CREATE INDEX IF NOT EXISTS inbox_knowledge_gaps_open_idx
   ON inbox_knowledge_gaps(created_at) WHERE resolved_at IS NULL;
+
+-- Calendar guard (28 Nov 2026, src/calendar-guard). A paid function was
+-- missed because nobody put it on hello@'s calendar. sent_seen_at: the invoice
+-- PDF was seen in hello@'s Sent mail (a fact, cached so Gmail is asked once).
+-- cancelled_at: set on every row of the thread by the Cancel Function label,
+-- so a cancellation is on record even when the thread has no booking row.
+ALTER TABLE inbox_invoices
+  ADD COLUMN IF NOT EXISTS sent_seen_at timestamptz,
+  ADD COLUMN IF NOT EXISTS cancelled_at timestamptz;
+
+-- Entries the guard itself added to hello@'s primary calendar, one per thread.
+-- Only these are ever updated (date, guests, time, payment) or marked
+-- CANCELLED; the team's own entries are never touched. state: live |
+-- superseded (ours was deleted and the team has their own) | cancelled.
+CREATE TABLE IF NOT EXISTS inbox_calendar_guard (
+  thread_id      text PRIMARY KEY,
+  invoice_number text NOT NULL,
+  calendar_id    text NOT NULL DEFAULT 'primary',
+  event_id       text NOT NULL,
+  event_date     date NOT NULL,
+  payload_hash   text NOT NULL,
+  state          text NOT NULL DEFAULT 'live',
+  created_at     timestamptz NOT NULL DEFAULT now(),
+  updated_at     timestamptz NOT NULL DEFAULT now()
+);

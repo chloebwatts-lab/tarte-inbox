@@ -54,6 +54,7 @@ Secrets live only in `/root/tarte-inbox/.env` on the droplet. Variable names and
 - `docker-compose.yml` lists every variable explicitly. A variable present in `.env` but missing from the compose `environment:` block never reaches the container. Add new ones to both files.
 - After editing `.env`: `docker compose up -d --force-recreate inbox`.
 - Switches that matter: `ENABLE_AUTO_SEND` (false in production, Chloe's call only), `ENABLE_BOOKING_CONFIRMATIONS` (default true, the off switch for guest booking confirmation emails), `ENABLE_AUTO_INVOICE` (false, leave it), `TICK_INTERVAL_SECONDS` (60 in production), `ALERT_EMAILS`, `INVOICE_PORTAL_TOKEN`.
+- `CALENDAR_GUARD` (on | dry | off, default dry): the hourly check that every real upcoming function is on hello@'s primary calendar, adding an entry when it is missing. It never edits the team's own entries. See what it would do with `docker compose exec -T inbox node dist/scripts/calendar-guard.js` (read only; `--apply` writes once).
 - To rotate the portal token, change `INVOICE_PORTAL_TOKEN` and force recreate. Old digest links stop working and the next digest carries the new key.
 
 ## Caddy

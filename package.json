@@ -10,7 +10,8 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "tick": "tsx src/scripts/tick.ts",
-    "test:chloe-guard": "npm run build && node dist/scripts/test-chloe-guard.js"
+    "test:chloe-guard": "npm run build && node dist/scripts/test-chloe-guard.js",
+    "test:calendar-guard": "npm run build && node dist/scripts/test-calendar-guard.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",
