@@ -14,6 +14,8 @@
 // booking, that entry is taken to be it (a booking under one first name whose
 // entry was typed under a shortened one plus the company name).
 
+import { brisbaneDate, customerDeclined, daysBetween, isCustomer, isHello, locateTrigger, mentionsInvoice, type Facts, type Msg } from "../autofollow/rules.js"
+
 /** One real booking, read from the invoice rows of one email thread. */
 export interface GuardBooking {
   threadId: string
@@ -259,6 +261,55 @@ export function planGuard(
   for (const [t, of] of dropped) out.set(t, { kind: "duplicate", of })
   for (const b of keep) out.set(b.threadId, decisions.get(b.threadId) ?? rest.get(b.threadId) ?? { kind: "add" })
   return out
+}
+
+// ---------------------------------------------------------------------------
+// The TBC tier (28 Nov 2026). Fiona Green declined 17 minutes after her
+// invoice went out and still got a TBC entry, so a quote is only TBC while the
+// thread says it is still open. The checks are the follow-ups code's own
+// (src/autofollow/rules.ts): locateTrigger's customer_wrote_last, its decline
+// words, and its way of finding the invoice email.
+
+/** A TBC entry is only for an invoice emailed this recently. */
+export const TBC_MAX_DAYS = 30
+
+export type TbcVerdict =
+  | { ok: true; invoiceSentOn: string }
+  | { ok: false; code: "declined" | "customer_wrote_last" | "too_old" | "invoice_email_not_found" | "not_hello_last"; detail: string }
+
+/**
+ * Is this invoiced, unconfirmed quote still an open TBC? All must hold:
+ * hello@ sent the last message (a customer who wrote last belongs to the
+ * normal reply flow), the invoice email is at most TBC_MAX_DAYS old, and
+ * nothing the customer wrote after the invoice reads as a no. A decline is
+ * checked first and is permanent ("declined"), whoever wrote last.
+ */
+export function tbcVerdict(msgs: Msg[], invoiceNumbers: string[], hello: string, today: string): TbcVerdict {
+  let idx = -1
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i]!
+    if (isHello(m, hello) && m.labelIds.includes("SENT") && mentionsInvoice(m, invoiceNumbers)) {
+      idx = i
+      break
+    }
+  }
+  if (idx < 0) return { ok: false, code: "invoice_email_not_found", detail: "no email from hello@ carrying the invoice in this thread" }
+  for (let i = idx + 1; i < msgs.length; i++) {
+    const m = msgs[i]!
+    if (!isCustomer(m)) continue
+    const no = customerDeclined(m.text)
+    if (no) return { ok: false, code: "declined", detail: `the customer wrote "${no}" on ${brisbaneDate(m.date)}` }
+  }
+  const located = locateTrigger({ stage: "quote", messages: msgs, ourAutoMessageIds: [], hello, invoice: { numbers: invoiceNumbers } } as unknown as Facts)
+  if (!located.ok) {
+    if (located.code === "customer_wrote_last") return { ok: false, code: "customer_wrote_last", detail: located.detail }
+    if (located.code === "staff_wrote_last" || located.code === "no_messages") return { ok: false, code: "not_hello_last", detail: located.detail }
+    // staff or our own follow-up after the invoice, hello@ still last: still open.
+  }
+  const sentOn = brisbaneDate(msgs[idx]!.date)
+  const age = daysBetween(sentOn, today)
+  if (age > TBC_MAX_DAYS) return { ok: false, code: "too_old", detail: `the invoice went out ${age} days ago (limit ${TBC_MAX_DAYS})` }
+  return { ok: true, invoiceSentOn: sentOn }
 }
 
 // ---------------------------------------------------------------------------

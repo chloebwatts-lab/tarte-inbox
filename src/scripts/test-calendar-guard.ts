@@ -7,6 +7,7 @@
 // entries, and a 17 guest restaurant set lunch on a day whose only function
 // entry was someone else's. Everything else was there under a hand typed title.
 
+import type { Msg } from "../autofollow/rules.js"
 import {
   ADDED_LINE,
   dedupe,
@@ -20,6 +21,7 @@ import {
   parseTimeLabel,
   planGuard,
   statusWord,
+  tbcVerdict,
   titleNames,
   type CalEntry,
   type GuardBooking,
@@ -200,6 +202,34 @@ check("on confirm the same entry is rewritten to BOOKED", upgraded === "BOOKED F
 check("on deposit the same entry says DEPOSIT PAID", guardSummary({ ...confirmedFiona, amountPaid: 300, total: 1000 }).startsWith("DEPOSIT PAID Fiona Green"))
 check("guard rewrites our entry because the body hash changes", JSON.stringify(guardEventBody(fiona)) !== JSON.stringify(guardEventBody(confirmedFiona)))
 check("TBC with a different customer on the day is still added", planGuard([fiona], [entry("x3", "2027-01-06", "Jess Hideout lunch"), entry("x4", "2027-01-06", "Pat cake")]).get(fiona.threadId)?.kind === "add")
+
+// --- TBC must still be open: Fiona Green's exact case ---------------------
+const HELLO = "hello@tarte.com.au"
+let mid = 0
+const msg = (from: string, at: string, text: string, extra: Partial<Msg> = {}): Msg => ({
+  id: `m${++mid}`, from, to: [], cc: [], subject: "Your quote", date: new Date(at), text, labelIds: from.includes("tarte.com.au") ? ["SENT"] : ["INBOX"], attachmentNames: [], ...extra,
+})
+const inv = ["TARTE-2026-00031"]
+const invoiceMail = (at: string) => msg(`Tarte <${HELLO}>`, at, "Please find your invoice attached.", { attachmentNames: ["Invoice TARTE-2026-00031.pdf"] })
+const fionaSays = (at: string, text: string) => msg("Fiona Green <fgreen@example.com>", at, text)
+
+const sentAt = "2026-08-19T09:00:00+10:00"
+const declined = [invoiceMail(sentAt), fionaSays("2026-08-19T09:17:00+10:00", "Thanks for this but we will not be proceeding.")]
+const v1 = tbcVerdict(declined, inv, HELLO, "2026-08-19")
+check("Fiona: decline 17 minutes after the invoice, same day: no TBC entry", !v1.ok && v1.code === "declined", v1)
+const v2 = tbcVerdict([...declined, msg(`Tarte <${HELLO}>`, "2026-08-19T10:00:00+10:00", "No worries at all, thanks for letting us know.")], inv, HELLO, "2026-08-19")
+check("a decline stays a decline even when hello@ answers last", !v2.ok && v2.code === "declined", v2)
+const v3 = tbcVerdict([invoiceMail(sentAt), fionaSays("2026-08-19T09:17:00+10:00", "Could you tell me the parking options?")], inv, HELLO, "2026-08-19")
+check("customer wrote last, no decline: normal reply flow owns it", !v3.ok && v3.code === "customer_wrote_last", v3)
+const open = tbcVerdict([invoiceMail("2026-11-20T09:00:00+10:00")], inv, HELLO, "2026-11-28")
+check("hello@ last, invoice 8 days old, no reply: open TBC", open.ok, open)
+const answered = tbcVerdict([invoiceMail("2026-11-20T09:00:00+10:00"), fionaSays("2026-11-21T09:00:00+10:00", "Is the Hideout heated?"), msg(`Tarte <${HELLO}>`, "2026-11-21T11:00:00+10:00", "Yes it is.")], inv, HELLO, "2026-11-28")
+check("customer asked, hello@ answered last: still open", answered.ok, answered)
+const old = tbcVerdict([invoiceMail("2026-10-20T09:00:00+10:00")], inv, HELLO, "2026-11-28")
+check("aged out: invoice 39 days ago is no longer TBC", !old.ok && old.code === "too_old", old)
+check("30 days is still in, 31 is out", tbcVerdict([invoiceMail("2026-10-29T09:00:00+10:00")], inv, HELLO, "2026-11-28").ok && !tbcVerdict([invoiceMail("2026-10-28T09:00:00+10:00")], inv, HELLO, "2026-11-28").ok)
+const nothing = tbcVerdict([msg(`Tarte <${HELLO}>`, "2026-11-20T09:00:00+10:00", "Hi, here is the info.")], inv, HELLO, "2026-11-28")
+check("no email carrying the invoice: cannot tell", !nothing.ok && nothing.code === "invoice_email_not_found", nothing)
 
 // --- time labels seen in real invoices -------------------------------------
 const t = (s: string | null) => JSON.stringify(parseTimeLabel(s))

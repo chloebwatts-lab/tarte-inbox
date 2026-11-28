@@ -17,6 +17,13 @@
 //              starts "TBC" (as the team writes "TBC <first name> Hideout").
 //              Same fixed event id, so when they confirm or pay the guard
 //              updates its own entry to BOOKED / DEPOSIT PAID.
+//              A TBC quote must still be open (tbcVerdict in rules.ts, built on
+//              the follow-ups checks): hello@ wrote last, the invoice went out
+//              in the last 30 days, and nothing the customer wrote after it
+//              reads as a no. When a quote leaves that tier (declined, aged
+//              out, customer wrote last) the guard deletes its OWN TBC entry
+//              (never a team entry). A decline is recorded as state
+//              'declined' and the quote is never shown again.
 //   missing  = add an entry in the team's own style, with a fixed event id so
 //              a rerun can never add it twice.
 // It never edits, moves or deletes an entry the team made. It only updates
@@ -28,6 +35,10 @@
 import { createHash } from "node:crypto"
 import { google, type calendar_v3, type gmail_v1 } from "googleapis"
 import { ensureGoogleAuthed } from "../google/oauth.js"
+import { getThread } from "../google/gmail.js"
+import { config } from "../config.js"
+import { dequote } from "../lib/dequote.js"
+import type { Msg } from "../autofollow/rules.js"
 import { db } from "../db/pool.js"
 import type { InvoiceExtraction } from "../invoice/from-thread.js"
 import {
@@ -40,6 +51,8 @@ import {
   matchLeftovers,
   nextDay,
   sameCustomer,
+  tbcVerdict,
+  type TbcVerdict,
   type CalEntry,
   type Decision,
   type GuardBooking,
@@ -302,6 +315,26 @@ async function cancellationNoticeSent(gmail: gmail_v1.Gmail, b: GuardBooking): P
   return (r.data.messages ?? []).length > 0
 }
 
+const isTbcTitle = (s: string): boolean => /^\s*tbc\b/i.test(s)
+
+function toMsg(p: Awaited<ReturnType<typeof getThread>>["messages"][number]): Msg {
+  return {
+    id: p.id, from: p.from, to: p.to, cc: p.cc, subject: p.subject, date: p.date,
+    text: dequote(p.bodyText ?? ""), labelIds: p.labelIds, attachmentNames: p.attachmentNames ?? [],
+    messageIdHeader: p.messageIdHeader, references: p.references,
+  }
+}
+
+/** Delete an entry the guard made itself. Already gone is fine. */
+async function deleteOurEntry(cal: calendar_v3.Calendar, id: string): Promise<void> {
+  await pace()
+  try {
+    await cal.events.delete({ calendarId: GUARD_CALENDAR_ID, eventId: id })
+  } catch (e) {
+    if (!isNotFound(safeError(e))) throw e
+  }
+}
+
 function eventResource(b: GuardBooking, body: GuardEventBody): calendar_v3.Schema$Event {
   return {
     ...body,
@@ -344,6 +377,7 @@ export interface PlanLine {
     | "add"
     | "update ours"
     | "mark ours cancelled"
+    | "remove ours"
     | "skip"
   detail: string
   eventId?: string
@@ -434,6 +468,23 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
       line(b, "skip", "booking cancelled, our entry already marked")
       continue
     }
+    if (isTbcTitle(current)) {
+      // A quote that was never booked: no CANCELLED line, just take our TBC entry off.
+      const l = line(b, "remove ours", "quote cancelled, our TBC entry removed", { eventId: ourId })
+      if (dryRun) {
+        result.updated.push(l)
+        continue
+      }
+      try {
+        await deleteOurEntry(cal, ourId)
+        await markRow(b, ourId, "dropped")
+        ourEntryByThread.delete(b.threadId)
+        result.updated.push(l)
+      } catch (e) {
+        result.errors.push(`${b.invoiceNumber}: ${safeError(e)}`)
+      }
+      continue
+    }
     const summary = `CANCELLED ${current || b.customerName || b.invoiceNumber}`
     const l = line(b, "mark ours cancelled", "booking cancelled with the Gmail label", { eventId: ourId, summary })
     if (dryRun) {
@@ -463,10 +514,76 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
     if (!tbcKept.includes(u)) line(u, "skip", "customer has not confirmed, a confirmed booking covers it")
   }
   for (const b of tbcKept) b.tbc = true
+  const hello = config().HELLO_MAILBOX.toLowerCase()
+  const today = todayBrisbane()
+  const verdicts = new Map<string, TbcVerdict | null>()
+  /** The thread's verdict for a TBC quote; null when Gmail could not be read. */
+  const verdictFor = async (b: GuardBooking): Promise<TbcVerdict | null> => {
+    if (verdicts.has(b.threadId)) return verdicts.get(b.threadId)!
+    let out: TbcVerdict | null = null
+    try {
+      let last: TbcVerdict | null = null
+      for (const tid of byThread.get(b.threadId)!.gmailThreads) {
+        await pace()
+        let msgs: Msg[]
+        try {
+          msgs = (await getThread(tid)).messages.map(toMsg)
+        } catch (e) {
+          if (isNotFound(safeError(e))) continue
+          throw e
+        }
+        const v = tbcVerdict(msgs, b.invoices.map((i) => i.number), hello, today)
+        if (v.ok || v.code !== "invoice_email_not_found") {
+          last = v
+          break
+        }
+        last = last ?? v
+      }
+      out = last ?? { ok: false, code: "invoice_email_not_found", detail: "thread not found" }
+    } catch (e) {
+      result.errors.push(`${b.invoiceNumber}: could not read the thread for the TBC check (${safeError(e)}), retry next hour`)
+    }
+    verdicts.set(b.threadId, out)
+    return out
+  }
+  const goneFromTbc = new Set<string>()
+  for (const b of tbcKept) {
+    const row = guardRows.get(b.threadId)
+    const ourId = ourEntryByThread.get(b.threadId)
+    if (row?.state === "declined") {
+      goneFromTbc.add(b.threadId)
+      line(b, "skip", "the customer declined, never shown as TBC again")
+      if (!ourId) continue
+    }
+    if (!ourId) continue
+    const v = row?.state === "declined" ? ({ ok: false, code: "declined", detail: "recorded as declined" } as TbcVerdict) : await verdictFor(b)
+    // null: Gmail unreadable, leave things as they are. Invoice not found: cannot tell, leave it.
+    if (v === null || v.ok || v.code === "invoice_email_not_found") continue
+    goneFromTbc.add(b.threadId)
+    const current = liveIds.get(ourId)?.summary ?? ""
+    if (!isTbcTitle(current)) {
+      line(b, "skip", `no longer TBC (${v.detail}) but our entry no longer says TBC, left alone`)
+      continue
+    }
+    const l = line(b, "remove ours", `no longer TBC: ${v.detail}`, { eventId: ourId, summary: current })
+    if (dryRun) {
+      result.updated.push(l)
+      continue
+    }
+    try {
+      await deleteOurEntry(cal, ourId)
+      await markRow(b, ourId, v.code === "declined" ? "declined" : "dropped")
+      ourEntryByThread.delete(b.threadId)
+      liveIds.delete(ourId)
+      result.updated.push(l)
+    } catch (e) {
+      result.errors.push(`${b.invoiceNumber}: remove failed (${safeError(e)})`)
+    }
+  }
   for (const [threadId, of] of [...droppedConfirmed, ...droppedUnconfirmed]) {
     line(byThread.get(threadId)!.booking, "skip", `same customer and date as ${of}`)
   }
-  const keep = [...keepConfirmed, ...tbcKept].sort(
+  const keep = [...keepConfirmed, ...tbcKept.filter((b) => !goneFromTbc.has(b.threadId))].sort(
     (a, b) => a.eventDate.localeCompare(b.eventDate) || a.latestId - b.latestId
   )
   result.checked = keep.length
@@ -495,6 +612,18 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
       } catch (e) {
         result.errors.push(`${b.invoiceNumber}: could not check Sent mail (${safeError(e)}), retry next hour`)
         line(b, "skip", "could not check Sent mail this hour")
+        continue
+      }
+    }
+    if (real && b.tbc) {
+      const v = await verdictFor(b)
+      if (v === null) {
+        line(b, "skip", "could not read the thread for the TBC check this hour")
+        continue
+      }
+      if (!v.ok) {
+        line(b, "skip", `not TBC: ${v.detail}`)
+        if (v.code === "declined" && !dryRun) await markRow(b, guardEventId(b.invoiceNumber), "declined")
         continue
       }
     }
@@ -578,6 +707,15 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
     }
   }
   result.lines.sort((a, b) => a.date.localeCompare(b.date) || a.invoice.localeCompare(b.invoice))
+}
+
+async function markRow(b: GuardBooking, eventId: string, state: string): Promise<void> {
+  await db().query(
+    `INSERT INTO inbox_calendar_guard (thread_id, invoice_number, calendar_id, event_id, event_date, payload_hash, state)
+     VALUES ($1, $2, $3, $4, $5::date, '', $6)
+     ON CONFLICT (thread_id) DO UPDATE SET state = EXCLUDED.state, updated_at = now()`,
+    [b.threadId, b.invoiceNumber, GUARD_CALENDAR_ID, eventId, b.eventDate, state]
+  )
 }
 
 async function saveRow(b: GuardBooking, eventId: string, hash: string, state: string): Promise<void> {

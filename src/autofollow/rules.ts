@@ -404,11 +404,11 @@ export function isHello(m: Msg, hello: string): boolean {
   return emailOf(m.from) === hello.toLowerCase()
 }
 
-function isCustomer(m: Msg): boolean {
+export function isCustomer(m: Msg): boolean {
   return !isTarteAddress(emailOf(m.from))
 }
 
-function mentionsInvoice(m: Msg, numbers: string[]): boolean {
+export function mentionsInvoice(m: Msg, numbers: string[]): boolean {
   const names = m.attachmentNames.map((f) => f.toLowerCase())
   return names.some((f) => numbers.some((n) => f.includes(n.toLowerCase())))
 }
