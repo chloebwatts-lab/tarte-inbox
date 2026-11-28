@@ -366,3 +366,55 @@ CREATE TABLE IF NOT EXISTS inbox_calendar_guard (
   created_at     timestamptz NOT NULL DEFAULT now(),
   updated_at     timestamptz NOT NULL DEFAULT now()
 );
+
+-- Automatic follow-ups (src/autofollow, 28 Nov 2026, Chloe: "auto but maybe
+-- less hectic and make sure you are 100% right"). One row per email the
+-- feature sent or tried to send. The unique index IS the once-per-stage
+-- stamp: a thread can never get the same stage twice, whatever reruns.
+-- stage: info | quote | deposit. status: sending | sent | failed (a failed
+-- send is never retried, Gmail may have sent it before erroring).
+CREATE TABLE IF NOT EXISTS inbox_followup_sends (
+  id               bigserial PRIMARY KEY,
+  thread_id        text NOT NULL,
+  stage            text NOT NULL,
+  to_addr          text NOT NULL,
+  subject          text NOT NULL,
+  body             text NOT NULL,
+  invoice_number   text,
+  status           text NOT NULL DEFAULT 'sending',
+  gmail_message_id text,
+  error            text,
+  reason           text,
+  created_at       timestamptz NOT NULL DEFAULT now(),
+  sent_at          timestamptz
+);
+CREATE UNIQUE INDEX IF NOT EXISTS inbox_followup_sends_stage_uq ON inbox_followup_sends(thread_id, stage);
+CREATE INDEX IF NOT EXISTS inbox_followup_sends_to_idx ON inbox_followup_sends(lower(to_addr), created_at);
+
+-- Every decision of every batch, dry or live: what would go or went, and
+-- why everything else was held. For the digest line and audits.
+CREATE TABLE IF NOT EXISTS inbox_followup_log (
+  id         bigserial PRIMARY KEY,
+  run_date   date NOT NULL,
+  mode       text NOT NULL,
+  thread_id  text NOT NULL,
+  stage      text,
+  outcome    text NOT NULL,
+  code       text NOT NULL,
+  reason     text NOT NULL,
+  to_addr    text,
+  subject    text,
+  body       text,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS inbox_followup_log_run_idx ON inbox_followup_log(run_date);
+CREATE INDEX IF NOT EXISTS inbox_followup_log_thread_idx ON inbox_followup_log(thread_id, created_at);
+
+-- One batch per Brisbane weekday, claimed before it starts.
+CREATE TABLE IF NOT EXISTS inbox_followup_runs (
+  run_date    date PRIMARY KEY,
+  mode        text NOT NULL,
+  started_at  timestamptz NOT NULL DEFAULT now(),
+  finished_at timestamptz,
+  summary     jsonb NOT NULL DEFAULT '{}'::jsonb
+);

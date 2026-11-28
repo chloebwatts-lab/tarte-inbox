@@ -1769,6 +1769,11 @@ async function deliver(
       ...checkMeta(d),
       category,
       attachmentCount: attachments.length,
+      // A normal reply draft is not a follow-up nudge: clear the flags an
+      // earlier nudge left in meta (the auto follow-up reads them).
+      nudge: false,
+      nudgeDraftId: null,
+      nudgeForHuman: false,
     },
   })
   return true
@@ -1781,7 +1786,8 @@ async function deliver(
 export async function deliverNudgeDraft(
   thread: ParsedThread,
   lastCustomer: ParsedMessage,
-  body: string
+  body: string,
+  opts: { forHuman?: boolean } = {}
 ): Promise<void> {
   const helloMail = config().HELLO_MAILBOX
   // Thread off the conversation tail so the nudge lands at the bottom in order.
@@ -1811,6 +1817,10 @@ export async function deliverNudgeDraft(
       draftedAt: new Date().toISOString(),
       draftBody: body,
       nudge: true,
+      nudgeDraftId: draftId,
+      // Drafted because the automatic follow-up left it for a person: the
+      // batch must never delete it and send its own instead.
+      nudgeForHuman: opts.forHuman === true,
     },
   })
 }

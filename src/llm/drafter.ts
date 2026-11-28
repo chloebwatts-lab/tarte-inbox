@@ -7,6 +7,7 @@ import { extractBooking } from "./booking.js"
 import { availabilityBlock, claimsAvailability, datesToCheck } from "../availability.js"
 import { confirmedKnowledgeText, loadKnowledge, recordKnowledgeGaps, renderKnowledge } from "./knowledge.js"
 import { factCheck } from "./factcheck.js"
+import { enforceSignoff } from "../lib/signoff.js"
 
 export interface DraftRequest {
   category: Category
@@ -433,19 +434,6 @@ function debot(body: string): string {
   return enforceSignoff(cleaned)
 }
 
-// Matches a trailing signoff block: a closing line ("Kind regards," etc.)
-// followed by a Tarte name line. Both lines required, so genuine content
-// ending in "thanks" is never stripped.
-const SIGNOFF_RE =
-  /\n\s*(kind regards|warm regards|best regards|regards|cheers|best|many thanks|thanks so much|thanks),?\s*\n+\s*(the )?tarte[a-z ]*\.?\s*$/i
-
-// The signoff is enforced in code, not just prompted — the model drops or
-// varies it often enough that staff noticed.
-function enforceSignoff(body: string): string {
-  if (!body) return body
-  const stripped = body.replace(SIGNOFF_RE, "").trimEnd()
-  return stripped + "\n\nKind Regards,\nTarte Management"
-}
 
 function parseJson(text: string): DraftResult {
   const match = text.match(/\{[\s\S]*\}/)

@@ -443,6 +443,15 @@ export async function sendDailyDigest(): Promise<{ sent: boolean }> {
     console.error("[digest] house notes section failed:", e instanceof Error ? e.message : e)
   }
 
+  // One line on yesterday's automatic follow-up batch (src/autofollow).
+  try {
+    const { followupDigestLine } = await import("./autofollow/run.js")
+    const line = await followupDigestLine()
+    if (line) sections.push(line)
+  } catch (e) {
+    console.error("[digest] follow-up line failed:", e instanceof Error ? e.message : e)
+  }
+
   const handledTotal = handled.rows.reduce((s, r) => s + r.n, 0)
   if (handledTotal) {
     const names: Record<string, string> = {

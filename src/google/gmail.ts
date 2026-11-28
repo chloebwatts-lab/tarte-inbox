@@ -22,6 +22,8 @@ export interface ParsedMessage {
   bodyHtml: string
   labelIds: string[]
   snippet: string
+  /** File names of any attachments (an invoice email carries TARTE-...pdf). */
+  attachmentNames?: string[]
 }
 
 export interface ParsedThread {
@@ -63,6 +65,13 @@ function extractBody(payload: gmail_v1.Schema$MessagePart | undefined): {
   return { text, html }
 }
 
+function attachmentNamesOf(p: gmail_v1.Schema$MessagePart | undefined, acc: string[] = []): string[] {
+  if (!p) return acc
+  if (p.filename) acc.push(p.filename)
+  for (const sub of p.parts ?? []) attachmentNamesOf(sub, acc)
+  return acc
+}
+
 function parseAddresses(value: string | undefined): string[] {
   if (!value) return []
   return value.split(",").map((s) => s.trim()).filter(Boolean)
@@ -86,6 +95,7 @@ function parseMessage(msg: gmail_v1.Schema$Message): ParsedMessage {
     bodyHtml: html,
     labelIds: msg.labelIds ?? [],
     snippet: msg.snippet ?? "",
+    attachmentNames: attachmentNamesOf(msg.payload ?? undefined),
   }
 }
 
@@ -234,6 +244,12 @@ export async function ensureLabel(name: string): Promise<string> {
   if (!r.data.id) throw new Error(`failed to create label ${name}`)
   labels.set(name.toLowerCase(), r.data.id)
   return r.data.id
+}
+
+/** A label's id by name, or null. Never creates one (safe in dry runs). */
+export async function labelIdIfExists(name: string): Promise<string | null> {
+  const labels = await loadLabels()
+  return labels.get(name.toLowerCase()) ?? null
 }
 
 export async function applyLabel(
@@ -483,6 +499,40 @@ export async function deleteThreadDrafts(threadId: string): Promise<number> {
     )
     return 0
   }
+}
+
+/** Every pending draft in the mailbox grouped by thread: one listing for a
+ * whole run (the auto follow-ups check that no draft is waiting on a thread). */
+export async function draftIdsByThread(): Promise<Map<string, string[]>> {
+  const g = await gmail()
+  const out = new Map<string, string[]>()
+  for (const d of await listAllDrafts(g)) {
+    const t = d.message?.threadId
+    if (!t || !d.id) continue
+    out.set(t, [...(out.get(t) ?? []), d.id])
+  }
+  return out
+}
+
+/** One draft's recipient and plain text, as it sits in Gmail now. */
+export async function getDraftText(draftId: string): Promise<{ to: string; body: string }> {
+  const g = await gmail()
+  const full = await g.users.drafts.get({ userId: "me", id: draftId, format: "full" })
+  const msg = full.data.message ?? undefined
+  const { text, html } = extractBody(msg?.payload ?? undefined)
+  return { to: msg ? header(msg, "To") ?? "" : "", body: (text || stripHtml(html)).trim() }
+}
+
+/** Message ids matching a Gmail search (read only). */
+export async function searchMessageIds(
+  q: string,
+  max = 10
+): Promise<Array<{ id: string; threadId: string }>> {
+  const g = await gmail()
+  const r = await g.users.messages.list({ userId: "me", q, maxResults: max })
+  return (r.data.messages ?? [])
+    .filter((m) => m.id && m.threadId)
+    .map((m) => ({ id: m.id!, threadId: m.threadId! }))
 }
 
 /** The CURRENT text of the thread's pending draft, as it sits in Gmail — i.e.

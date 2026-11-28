@@ -74,6 +74,15 @@ async function dailyTick(): Promise<void> {
     }
   } catch (e) {
     console.error("[daily] error:", e instanceof Error ? e.message : e)
+  }
+  // Automatic follow-ups: one batch per weekday at about 10:00 Brisbane,
+  // claimed in the database so a restart never runs it twice.
+  // FOLLOWUP_AUTOSEND=on sends, dry (default) logs only, off skips.
+  try {
+    const { maybeRunAutoFollowups } = await import("./autofollow/run.js")
+    await maybeRunAutoFollowups()
+  } catch (e) {
+    console.error("[autofollow] error:", e instanceof Error ? e.message : e)
   } finally {
     dailyRunning = false
   }

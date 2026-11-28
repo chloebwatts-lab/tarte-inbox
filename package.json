@@ -11,7 +11,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "tick": "tsx src/scripts/tick.ts",
     "test:chloe-guard": "npm run build && node dist/scripts/test-chloe-guard.js",
-    "test:calendar-guard": "npm run build && node dist/scripts/test-calendar-guard.js"
+    "test:calendar-guard": "npm run build && node dist/scripts/test-calendar-guard.js",
+    "test:followups": "npm run build && node dist/scripts/test-followups.js",
+    "test": "npm run build && node dist/scripts/test-followups.js && node dist/scripts/test-calendar-guard.js && node dist/scripts/test-chloe-guard.js && node dist/scripts/test-form-parse.js && node dist/scripts/test-availability.js"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.80.0",

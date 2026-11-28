@@ -1,6 +1,7 @@
 // Booking follow-ups: customers who were proposed function slots and went
-// quiet get ONE friendly nudge draft after NUDGE_AFTER_DAYS. Drafts only —
-// never auto-sent — so a human always eyeballs the nudge before it goes.
+// quiet get ONE friendly nudge draft after NUDGE_AFTER_DAYS. Drafts only, so
+// a human always eyeballs these model-written nudges before they go. The
+// fixed-wording follow-ups that send themselves live in src/autofollow.
 
 import { getThread, type ParsedMessage } from "./google/gmail.js"
 import { draft } from "./llm/drafter.js"
@@ -70,10 +71,17 @@ interface QuietInfoThread {
  * Threads that received generic function info (we sent a reply with the pack /
  * options) but the customer went quiet. After INFO_FOLLOWUP_AFTER_DAYS, draft
  * ONE warm follow-up asking if there's anything we can do to help get the
- * function booked. Drafts only — never auto-sent. One per thread (guarded by
- * info_followed_up_at).
+ * function booked. Drafts only, never sent from here. One per thread (guarded
+ * by info_followed_up_at).
+ *
+ * Since 28 Nov 2026 the fixed-wording follow-up (src/autofollow) sends the
+ * plain cases itself when FOLLOWUP_AUTOSEND=on. Then this drafter only writes
+ * for threads that batch left for a person (a question, a promise of ours, a
+ * sensitive topic), and marks the draft so the batch never replaces it.
  */
 export async function followUpQuietInfoThreads(): Promise<{ nudged: number }> {
+  const { followupMode, HUMAN_DRAFT_CODES } = await import("./autofollow/run.js")
+  const onlyForHumans = followupMode() === "on"
   const { rows } = await db().query<QuietInfoThread>(
     `SELECT t.thread_id, t.category, COALESCE(b.customer_name, '') AS customer_name
        FROM inbox_threads t
@@ -91,14 +99,20 @@ export async function followUpQuietInfoThreads(): Promise<{ nudged: number }> {
           SELECT 1 FROM inbox_bookings bk WHERE bk.thread_id = t.thread_id
             AND bk.state IN ('slot_selected','deposit_invoiced','deposit_paid','balance_invoiced','paid','cancelled')
         )
+        AND (NOT $2::boolean OR EXISTS (
+          SELECT 1 FROM inbox_followup_log l
+           WHERE l.thread_id = t.thread_id AND l.stage = 'info' AND l.mode = 'on'
+             AND l.outcome = 'human' AND l.code = ANY($3)
+             AND l.created_at > now() - interval '3 days'
+        ))
       ORDER BY t.last_processed_at
       LIMIT 5`,
-    [INFO_FOLLOWUP_AFTER_DAYS]
+    [INFO_FOLLOWUP_AFTER_DAYS, onlyForHumans, HUMAN_DRAFT_CODES]
   )
   let nudged = 0
   for (const t of rows) {
     try {
-      if (await followUpInfoThread(t)) nudged++
+      if (await followUpInfoThread(t, onlyForHumans)) nudged++
     } catch (e) {
       console.error(`[followups] info follow-up for ${t.thread_id} failed:`, e instanceof Error ? e.message : e)
     }
@@ -106,7 +120,7 @@ export async function followUpQuietInfoThreads(): Promise<{ nudged: number }> {
   return { nudged }
 }
 
-async function followUpInfoThread(t: QuietInfoThread): Promise<boolean> {
+async function followUpInfoThread(t: QuietInfoThread, forHuman = false): Promise<boolean> {
   const thread = await getThread(t.thread_id)
   if (!thread.messages.length) return false
   if (isTrashed(thread)) {
@@ -149,7 +163,7 @@ async function followUpInfoThread(t: QuietInfoThread): Promise<boolean> {
     ],
   })
   if (!d.body) return false
-  await deliverNudgeDraft(thread, lastCustomer, d.body)
+  await deliverNudgeDraft(thread, lastCustomer, d.body, { forHuman })
   await db().query(`UPDATE inbox_threads SET info_followed_up_at = now() WHERE thread_id = $1`, [t.thread_id])
   console.log(`[followups] info follow-up drafted for ${t.thread_id} (${category})`)
   return true
