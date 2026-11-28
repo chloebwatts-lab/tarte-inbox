@@ -36,6 +36,9 @@ export interface GuardBooking {
   amountPaid: number
   /** Invoice total incl GST, when it can be worked out. */
   total: number | null
+  /** True for a quote that has been invoiced but not yet accepted: the entry
+   * says "TBC" until the customer confirms or pays. */
+  tbc?: boolean
 }
 
 /** One entry on hello@'s primary calendar, as the guard sees it. */
@@ -150,7 +153,7 @@ export function titleNames(summary: string, keys: string[]): boolean {
 // ---------------------------------------------------------------------------
 // Matching
 
-function sameCustomer(a: GuardBooking, b: GuardBooking): boolean {
+export function sameCustomer(a: GuardBooking, b: GuardBooking): boolean {
   const ea = a.customerEmail?.trim().toLowerCase()
   const eb = b.customerEmail?.trim().toLowerCase()
   if (ea && eb && ea === eb) return true
@@ -345,12 +348,15 @@ export function statusWord(b: Pick<GuardBooking, "amountPaid" | "total">): strin
 export function guardSummary(b: GuardBooking): string {
   const who = b.customerName?.trim() || (b.customerEmail ?? "").split("@")[0] || "Unknown customer"
   const space = spaceShort(b)
-  const parts = [statusWord(b), who, space, packageShort(b, space)]
+  const parts = [b.tbc ? "TBC" : statusWord(b), who, space, packageShort(b, space)]
   if (b.guests) parts.push(`${b.guests}pax`)
   return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim()
 }
 
 export const ADDED_LINE = "Added automatically because this booking was not on the calendar."
+
+export const TBC_LINE =
+  "Quote invoiced, customer has not said yes yet. This entry changes to BOOKED by itself when they confirm or pay."
 
 export function guardDescription(b: GuardBooking): string {
   const money = (n: number): string => `$${n.toFixed(2)}`
@@ -370,6 +376,7 @@ export function guardDescription(b: GuardBooking): string {
     `Dietaries: ${b.dietaries?.trim() || "none noted"}`,
     `Customer: ${[b.customerName, b.customerEmail].filter(Boolean).join(", ") || "not set"}`,
     paid,
+    ...(b.tbc ? [``, TBC_LINE] : []),
     ``,
     ADDED_LINE,
     `Keep this entry, or replace it with your own. If the function is cancelled, put the Gmail label "Tarte / Cancel Function" on the email thread.`,

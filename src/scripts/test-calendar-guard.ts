@@ -183,6 +183,24 @@ check("description lists invoices, guests, package, space, time, dietaries, emai
   ["TARTE-2026-00078", "TARTE-2026-00090 (balance)", "Guests: 12", "Family Style Lunch in The Hideout", "Space: The Hideout", "Time: 12:00pm - 2:00pm", "Dietaries: none noted", "ashbynora87@example.com"].every((s) => desc.includes(s)))
 check("no em or en dashes in anything written", ![desc, guardSummary(lunchFor12), guardDescription(setLunch17)].some((s) => /[–—]/.test(s)))
 
+// --- TBC tier: invoiced, customer has not said yes -------------------------
+const fiona = booking({ eventDate: "2027-01-06", customerName: "Fiona Green", customerEmail: "fgreen@example.com", venueSpace: "The Hideout", packageName: "Family Style Lunch in The Hideout", guests: 17, timeLabel: "12:00pm - 2:00pm", tbc: true })
+const fionaTbc = guardSummary(fiona)
+check("TBC summary in the team's style", fionaTbc === "TBC Fiona Green Hideout family lunch 17pax", fionaTbc)
+check("TBC description explains it", guardDescription(fiona).includes("has not said yes yet") && !/[\u2013\u2014]/.test(guardDescription(fiona)))
+check("TBC and BOOKED share one event id", guardEventId(fiona.invoiceNumber) === guardEventId(fiona.invoiceNumber) && /^tarteguard\d+$/.test(guardEventId(fiona.invoiceNumber)))
+check("TBC entry is added when nothing is on the day", planGuard([fiona], []).get(fiona.threadId)?.kind === "add")
+check("team's own TBC entry is matched, never touched", planGuard([fiona], [entry("x1", "2027-01-06", "TBC Fiona Hideout")]).get(fiona.threadId)?.kind === "matched")
+check("CANCELLED entry naming her blocks the add", planGuard([fiona], [entry("x2", "2027-01-06", "CANCELLED Fiona Green")]).get(fiona.threadId)?.kind === "cancelled_on_calendar")
+const ourTbc = planGuard([fiona], [entry("tarteguard00031", "2027-01-06", fionaTbc, { guardThreadId: fiona.threadId })], new Map([[fiona.threadId, "tarteguard00031"]]))
+check("our TBC entry is ours on the next run", ourTbc.get(fiona.threadId)?.kind === "ours")
+const confirmedFiona: GuardBooking = { ...fiona, tbc: false }
+const upgraded = guardSummary(confirmedFiona)
+check("on confirm the same entry is rewritten to BOOKED", upgraded === "BOOKED Fiona Green Hideout family lunch 17pax" && upgraded !== fionaTbc, upgraded)
+check("on deposit the same entry says DEPOSIT PAID", guardSummary({ ...confirmedFiona, amountPaid: 300, total: 1000 }).startsWith("DEPOSIT PAID Fiona Green"))
+check("guard rewrites our entry because the body hash changes", JSON.stringify(guardEventBody(fiona)) !== JSON.stringify(guardEventBody(confirmedFiona)))
+check("TBC with a different customer on the day is still added", planGuard([fiona], [entry("x3", "2027-01-06", "Jess Hideout lunch"), entry("x4", "2027-01-06", "Pat cake")]).get(fiona.threadId)?.kind === "add")
+
 // --- time labels seen in real invoices -------------------------------------
 const t = (s: string | null) => JSON.stringify(parseTimeLabel(s))
 check("12:00pm - 2:00pm", t("12:00pm - 2:00pm") === JSON.stringify({ start: "12:00", end: "14:00" }), t("12:00pm - 2:00pm"))

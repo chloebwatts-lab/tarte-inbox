@@ -12,6 +12,11 @@
 //              event today to 15 months out.
 //   matched  = an entry that day names the customer (rules.ts), or the only
 //              unexplained entry on a day with one unexplained booking.
+//   tbc      = invoice emailed (seen in Sent) but the customer has not said
+//              yes yet, same window. Treated the same way, but the entry
+//              starts "TBC" (as the team writes "TBC <first name> Hideout").
+//              Same fixed event id, so when they confirm or pay the guard
+//              updates its own entry to BOOKED / DEPOSIT PAID.
 //   missing  = add an entry in the team's own style, with a fixed event id so
 //              a rerun can never add it twice.
 // It never edits, moves or deletes an entry the team made. It only updates
@@ -34,6 +39,7 @@ import {
   matchByName,
   matchLeftovers,
   nextDay,
+  sameCustomer,
   type CalEntry,
   type Decision,
   type GuardBooking,
@@ -445,17 +451,29 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
   }
 
   const live = inWindow.filter((c) => !c.cancelled)
-  for (const c of live.filter((c) => !c.confirmed)) line(c.booking, "skip", "customer has not confirmed")
   const confirmed = live.filter((c) => c.confirmed)
-  result.checked = confirmed.length
-
-  const byThread = new Map(confirmed.map((c) => [c.booking.threadId, c]))
-  const { keep, dropped } = dedupe(confirmed.map((c) => c.booking))
-  for (const [threadId, of] of dropped) line(byThread.get(threadId)!.booking, "skip", `same customer and date as ${of}`)
+  const { keep: keepConfirmed, dropped: droppedConfirmed } = dedupe(confirmed.map((c) => c.booking))
+  // Invoiced but not confirmed: a TBC tier. A quote for a customer and date
+  // that already has a confirmed booking is that booking's, never a second one.
+  const unconfirmed = live.filter((c) => !c.confirmed)
+  const { keep: keepUnconfirmed, dropped: droppedUnconfirmed } = dedupe(unconfirmed.map((c) => c.booking))
+  const tbcKept = keepUnconfirmed.filter((u) => !keepConfirmed.some((k) => k.eventDate === u.eventDate && sameCustomer(k, u)))
+  const byThread = new Map(live.map((c) => [c.booking.threadId, c]))
+  for (const u of keepUnconfirmed) {
+    if (!tbcKept.includes(u)) line(u, "skip", "customer has not confirmed, a confirmed booking covers it")
+  }
+  for (const b of tbcKept) b.tbc = true
+  for (const [threadId, of] of [...droppedConfirmed, ...droppedUnconfirmed]) {
+    line(byThread.get(threadId)!.booking, "skip", `same customer and date as ${of}`)
+  }
+  const keep = [...keepConfirmed, ...tbcKept].sort(
+    (a, b) => a.eventDate.localeCompare(b.eventDate) || a.latestId - b.latestId
+  )
+  result.checked = keep.length
 
   const { decisions, claimed } = matchByName(keep, entries, ourEntryByThread)
-  // An entry naming an unconfirmed, cancelled or duplicate booking is that
-  // booking's, never a stand-in for someone else's on the same day.
+  // An entry naming a cancelled or duplicate booking is that booking's,
+  // never a stand-in for someone else's on the same day.
   const others = inWindow.filter((c) => !keep.some((k) => k.threadId === c.booking.threadId)).map((c) => c.booking)
   for (const id of matchByName(others, entries, new Map()).claimed) claimed.add(id)
 
@@ -464,7 +482,9 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
   for (const b of keep) {
     if (decisions.get(b.threadId) !== null) continue
     const c = byThread.get(b.threadId)!
-    let real = c.moneyIn || c.sentSeen
+    // A TBC quote is real only once the invoice has been emailed; money
+    // alone (with no yes) does not make it one.
+    let real = b.tbc ? c.sentSeen : c.moneyIn || c.sentSeen
     if (!real) {
       try {
         real = await invoiceWasSent(gmail, c.gmailThreads, b.invoices.map((i) => i.number))
@@ -479,7 +499,7 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
       }
     }
     if (!real) {
-      line(b, "skip", "invoice not emailed yet and no money recorded")
+      line(b, "skip", b.tbc ? "customer has not confirmed and the invoice is not emailed yet" : "invoice not emailed yet and no money recorded")
       continue
     }
     unexplained.push(b)
@@ -543,7 +563,7 @@ async function runOnce(dryRun: boolean, from: string, to: string, result: GuardR
       continue
     }
     const eventId = guardRows.get(b.threadId)?.event_id ?? guardEventId(b.invoiceNumber)
-    const why = c.moneyIn ? "money recorded" : "invoice emailed from hello@"
+    const why = b.tbc ? "invoice emailed, customer has not confirmed yet, TBC" : c.moneyIn ? "money recorded" : "invoice emailed from hello@"
     const l = line(b, "add", `not on the calendar (${why})`, { eventId, summary: body.summary })
     if (dryRun) {
       result.added.push(l)
@@ -575,7 +595,7 @@ async function saveRow(b: GuardBooking, eventId: string, hash: string, state: st
 /** One line per booking, for the script and the logs. */
 export function formatPlan(r: GuardResult): string {
   const out = [
-    `Calendar guard ${r.mode === "dry" ? "DRY RUN" : "LIVE"}: ${r.checked} confirmed booking(s) from ${r.window.from} to ${r.window.to}`,
+    `Calendar guard ${r.mode === "dry" ? "DRY RUN" : "LIVE"}: ${r.checked} booking(s) from ${r.window.from} to ${r.window.to}`,
     ...r.lines.map(
       (l) =>
         `${l.date}  ${l.invoice}  ${l.customer.padEnd(20)}  ${l.outcome.toUpperCase()}: ${l.detail}` +
