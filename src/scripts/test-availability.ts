@@ -110,12 +110,12 @@ check("invented price flagged", g1.flags.includes("unverified_price") && g1.flag
 const g2 = guardDraft({ ...base, body: "The Hideout high tea is $89pp." }, { knownText: PACKAGES_BLOCK, calendarBlock: "" })
 check("real price passes", g2.flags.length === 0)
 const g3 = guardDraft(
-  { ...base, body: "In the Tea Garden we can do the Set Lunch at $60pp." },
+  { ...base, body: `In the Tea Garden we can do the Set Lunch at $${TG_SET_LUNCH}pp.` },
   { knownText: PACKAGES_BLOCK, calendarBlock: emptyTxt }
 )
 check("Tea Garden set menu flagged when Hideout is not booked", g3.flags.includes("check_package_matches_space"))
 const g4 = guardDraft(
-  { ...base, body: "The Hideout is booked that day, but in the Tea Garden we can do the Set Lunch at $60pp." },
+  { ...base, body: `The Hideout is booked that day, but in the Tea Garden we can do the Set Lunch at $${TG_SET_LUNCH}pp.` },
   { knownText: PACKAGES_BLOCK, calendarBlock: takenTxt }
 )
 check("Tea Garden set menu allowed when Hideout is booked", !g4.flags.includes("check_package_matches_space"))

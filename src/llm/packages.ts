@@ -12,10 +12,13 @@
 // a price, change it here and nowhere else.
 
 /** Restaurant set menus (functions pack, "The Restaurant - Shared Dining Room"). */
-// Chloe confirmed $55 on 12 Nov 2026 (the functions pack PDF still prints $45
-// until it is reissued).
-export const RESTAURANT_SET_BRUNCH = 55
-export const RESTAURANT_SET_LUNCH = 65
+// Chloe, 4 Dec 2026: the restaurant set brunch is $45 (the $55 she quoted on
+// 12 Nov was a private brunch upstairs, 8 to 10am, not this one). Set lunch
+// goes from $65 to $69: the menu's prices rose since July and the same lunch
+// ordered off the menu now adds up to about $64 to $71. Bookings already
+// quoted at $65 keep their price.
+export const RESTAURANT_SET_BRUNCH = 45
+export const RESTAURANT_SET_LUNCH = 69
 /** Hideout packages (functions pack, "The Hideout - Private Room"). */
 export const HIDEOUT_HIGH_TEA = 89
 export const HIDEOUT_FAMILY_LUNCH = 89
@@ -24,12 +27,9 @@ export const HIDEOUT_FAMILY_LUNCH = 89
 // date we now offer these in the Tea Garden instead. The restaurant set menus
 // are $5 less there, and the Hideout family style lunch is $79pp.
 export const TG_SET_MENU_DISCOUNT = 5
-// The Tea Garden set brunch price is NOT published to the drafter yet: Chloe
-// quoted the restaurant brunch as $55 on 12 Nov, while the functions pack and
-// the team's sent emails say $45. Until she confirms which, the drafter offers
-// the brunch without a figure and a teammate adds the price. To switch it on,
-// set TG_SET_BRUNCH_CONFIRMED to true (and fix RESTAURANT_SET_BRUNCH if it
-// really is $55).
+// Settled 4 Dec 2026 (restaurant $45, so $40 here). Setting this false hides
+// the figure: the drafter then offers the brunch without a price and a
+// teammate adds it.
 export const TG_SET_BRUNCH_CONFIRMED: boolean = true
 export const TG_SET_BRUNCH = RESTAURANT_SET_BRUNCH - TG_SET_MENU_DISCOUNT
 const TG_BRUNCH_LINE = TG_SET_BRUNCH_CONFIRMED
