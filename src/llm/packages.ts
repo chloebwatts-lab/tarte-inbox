@@ -12,12 +12,12 @@
 // a price, change it here and nowhere else.
 
 /** Restaurant set menus (functions pack, "The Restaurant - Shared Dining Room"). */
-// Chloe, 4 Dec 2026: the restaurant set brunch is $45 (the $55 she quoted on
+// Chloe, 4 Dec 2026: the restaurant set brunch is $49 (the $55 she quoted on
 // 12 Nov was a private brunch upstairs, 8 to 10am, not this one). Set lunch
 // goes from $65 to $69: the menu's prices rose since July and the same lunch
 // ordered off the menu now adds up to about $64 to $71. Bookings already
-// quoted at $65 keep their price.
-export const RESTAURANT_SET_BRUNCH = 45
+// made keep the price they were quoted.
+export const RESTAURANT_SET_BRUNCH = 49
 export const RESTAURANT_SET_LUNCH = 69
 /** Hideout packages (functions pack, "The Hideout - Private Room"). */
 export const HIDEOUT_HIGH_TEA = 89
@@ -27,7 +27,7 @@ export const HIDEOUT_FAMILY_LUNCH = 89
 // date we now offer these in the Tea Garden instead. The restaurant set menus
 // are $5 less there, and the Hideout family style lunch is $79pp.
 export const TG_SET_MENU_DISCOUNT = 5
-// Settled 4 Dec 2026 (restaurant $45, so $40 here). Setting this false hides
+// Settled 4 Dec 2026 (restaurant $49, so $44 here). Setting this false hides
 // the figure: the drafter then offers the brunch without a price and a
 // teammate adds it.
 export const TG_SET_BRUNCH_CONFIRMED: boolean = true

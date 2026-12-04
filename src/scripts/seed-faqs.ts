@@ -111,7 +111,7 @@ const SEEDS: FaqSeed[] = [
       {
         question: "Hideout Family Style Lunch package?",
         answer:
-          "$89 per person. 3 hours including setup. Start time 11am-2pm. Min 12, max 32 seated. Includes crispy chilli and burrata, fresh sourdough with olive oil, seasonal salad, spanner crab linguine, sauteed greens, and seasonal berry tarte for dessert. Beer, wine or cocktail each.",
+          "$89 per person. 3 hours including setup. Start time 11am-2pm. Min 12, max 32 seated. Includes crispy chilli and burrata, fresh sourdough with olive oil, seasonal salad, spanner crab linguine, greens, and seasonal berry tarte for dessert. Beer, wine or cocktail each.",
       },
       {
         question: "Minimum party size for a Hideout function?",
@@ -157,7 +157,7 @@ const SEEDS: FaqSeed[] = [
       {
         question: "Set Brunch Package at Beach House restaurant?",
         answer:
-          "$45 per person. 12+ guests, main restaurant. Choice of main dish (avo toast, twice salmon bagel, or eggs your way with a side), housemade pastry, barista coffee or tea, and shared jugs of fresh juice.",
+          "$49 per person. 12+ guests, main restaurant. Choice of main dish (avo toast, twice salmon bagel, or eggs your way with a side), housemade pastry, barista coffee or tea, and shared jugs of fresh juice.",
       },
       {
         question:
